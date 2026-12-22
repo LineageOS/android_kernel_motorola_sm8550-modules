@@ -1475,7 +1475,7 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 				GOODIX_GESTURE_DATA_LEN);
 #endif
 	} else {
-		ts_info("Unsupported event status");
+		ts_debug("Unsupported event status");
 		return -EINVAL;
 	}
 	return 0;
