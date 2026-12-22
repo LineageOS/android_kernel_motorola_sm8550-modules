@@ -504,6 +504,9 @@ struct goodix_mode_info {
 
 struct goodix_ts_core {
 	int init_stage;
+	/* ic_info holds the register map; without it every access hits addr 0 */
+	bool ic_info_valid;
+	unsigned long ic_info_retry;
 	struct platform_device *pdev;
 	struct goodix_fw_version fw_version;
 	struct goodix_ic_info ic_info;

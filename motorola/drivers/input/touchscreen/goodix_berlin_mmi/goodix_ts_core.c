@@ -315,6 +315,7 @@ static ssize_t goodix_ts_chip_info_show(struct device  *dev,
 	if (hw_ops->get_ic_info) {
 		ret = hw_ops->get_ic_info(core_data, &core_data->ic_info);
 		if (!ret) {
+			core_data->ic_info_valid = true;
 			cnt += snprintf(&buf[cnt], PAGE_SIZE,
 				"config_id:%x\n", core_data->ic_info.version.config_id);
 			cnt += snprintf(&buf[cnt], PAGE_SIZE,
@@ -1346,6 +1347,23 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 
 	ts_esd->irq_status = true;
 	core_data->irq_trig_cnt++;
+
+	/*
+	 * A failed ic_info read at init leaves the register map zeroed, so the
+	 * event handler would read address 0, never clear the IC's event flag
+	 * and the interrupt would re-fire forever. Retry the read here, at most
+	 * once a second, so the touchscreen recovers on its own instead of
+	 * needing a reboot.
+	 */
+	if (!core_data->ic_info_valid) {
+		if (time_after(jiffies, core_data->ic_info_retry)) {
+			core_data->ic_info_retry = jiffies + HZ;
+			if (!hw_ops->get_ic_info(core_data, &core_data->ic_info))
+				core_data->ic_info_valid = true;
+		}
+		return IRQ_HANDLED;
+	}
+
 	/* inform external module */
 	mutex_lock(&goodix_modules.mutex);
 	list_for_each_entry_safe(ext_module, next,
@@ -2371,6 +2389,12 @@ static int goodix_later_init_thread(void *data)
 	 * at this step we believe that the ic is in normal mode,
 	 * if the version info is invalid there must have some
 	 * problem we cann't cover so exit init directly.
+	 *
+	 * Under the MMI build we still run stage2 on failure: the MMI class
+	 * needs the IRQ and ic_configs has to survive for the userspace
+	 * firmware-recovery path (init.mmi.touch.sh -> doreflash). ic_info
+	 * stays zeroed though, so the IRQ handler retries the read instead of
+	 * running the event path against address 0.
 	 */
 	ret = hw_ops->read_version(cd, &cd->fw_version);
 	if (ret) {
@@ -2388,6 +2412,7 @@ static int goodix_later_init_thread(void *data)
 #endif
 		goto uninit_fw;
 	}
+	cd->ic_info_valid = true;
 
 #ifndef CONFIG_INPUT_TOUCHSCREEN_MMI
 	/* the recomend way to update ic config is throuth ISP,
