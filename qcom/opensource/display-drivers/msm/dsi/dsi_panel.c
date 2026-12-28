@@ -1342,6 +1342,22 @@ static int dsi_panel_set_hbm(struct dsi_panel *panel,
 
 	pr_info("Set HBM to (%d)\n", param_info->value);
 
+	/*
+	 * The panel is not on yet, so the DCS commands would be dropped by
+	 * dsi_panel_send_param_cmd(). Remember the request and apply it from
+	 * dsi_panel_enable() once the panel is actually up.
+	 */
+	mutex_lock(&panel->panel_lock);
+	if (!panel->panel_initialized) {
+		panel->pending_hbm_value = param_info->value;
+		panel->hbm_pending = true;
+		mutex_unlock(&panel->panel_lock);
+		DSI_INFO("panel is off, deferring HBM (%d) until enable\n",
+			 param_info->value);
+		return 0;
+	}
+	mutex_unlock(&panel->panel_lock);
+
 	if(lhbm_config->enable && param_info->value != HBM_ON_STATE) {
 		dsi_panel_set_local_hbm_param(panel, param_info, lhbm_config);
 	}
@@ -6529,6 +6545,8 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	struct timespec64 timestampStart, timestampEnd, dts;
 	struct tm tm;
 	char buff[255];
+	bool hbm_pending = false;
+	u32 hbm_value = 0;
 
 	if (!panel) {
 		DSI_ERR("Invalid params\n");
@@ -6610,6 +6628,10 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	panel->panel_initialized = true;
 	panel->panel_power_cnt++;
 
+	hbm_pending = panel->hbm_pending;
+	hbm_value = panel->pending_hbm_value;
+	panel->hbm_pending = false;
+
 	PANEL_NOTIFY(PANEL_EVENT_PRE_DISPLAY_ON);
 error:
 	mutex_unlock(&panel->panel_lock);
@@ -6626,6 +6648,15 @@ error:
 		dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
 		panel->curDCModeParaInfo.value = 1; // dc_state is overridden by dsi_panel_send_param_cmd
 		dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
+	}
+
+	if (hbm_pending) {
+		struct msm_param_info hbm_info;
+
+		hbm_info.param_idx = PARAM_HBM_ID;
+		hbm_info.value = hbm_value;
+		DSI_INFO("-: apply deferred HBM (%d)\n", hbm_value);
+		dsi_panel_set_hbm(panel, &hbm_info);
 	}
 	return rc;
 }
