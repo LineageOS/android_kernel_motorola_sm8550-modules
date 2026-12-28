@@ -320,8 +320,23 @@ int dsi_display_set_param(void *display, struct msm_param_info *param_info)
 	panel = dsi_display->panel;
 
 	DSI_DEBUG("%s+\n", __func__);
-	if (!dsi_panel_initialized(panel))
+	if (!dsi_panel_initialized(panel)) {
+		/*
+		 * The panel is not on yet. HBM requests arrive here while the
+		 * screen is still waking up; remember the request and let
+		 * dsi_panel_enable() apply it once the panel is up.
+		 */
+		if (param_info->param_idx == PARAM_HBM_ID) {
+			mutex_lock(&panel->panel_lock);
+			panel->pending_hbm_value = param_info->value;
+			panel->hbm_pending = true;
+			mutex_unlock(&panel->panel_lock);
+			DSI_INFO("%s: panel is off, deferring HBM (%d)\n",
+				 dsi_display->name, param_info->value);
+			return 0;
+		}
 		return -EINVAL;
+	}
 
 	rc = dsi_panel_set_param(panel, param_info);
 	if (rc)

@@ -443,6 +443,8 @@ struct dsi_panel {
 	bool esd_first_check;
 	bool hbm_enabled;
 	bool fod_hbm_enabled;
+	bool hbm_pending;
+	u32 pending_hbm_value;
 };
 
 bool dsi_display_all_displays_dead(void);
